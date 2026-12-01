@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.3] - 2026-12-01
+
+### Security
+
+- Transitive `cross-spawn` (via `prisma` → `@prisma/dev` → `foreground-child`) moves to 7.1.2 (GHSA-ghv9-86vm-4v8m, critical, Windows batch-file command injection). `npm audit --omit=dev` is clean; the remaining full-tree findings are still the moderate dev-only Jest 30 `glob`/`minimatch` advisories.
+- `BatchSweeper.sol`: a permit front-run by a third party (consuming the user's nonce) no longer reverts the whole batch; a failed `permit` is tolerated when the allowance it grants is already in place, otherwise the sweep reverts with `PermitFailed(owner)`.
+- `@pokertools/engine/browser`: `getBrowserRNG()`/`createBrowserEngine()` no longer fall back to `Math.random()` without Web Crypto; they throw and require an explicit `randomProvider`, matching the fail-closed Node path.
+
+### Changed
+
+- Dependencies updated to their latest stable versions: viem 2.58.8, `@fastify/websocket` 11.3.8, vitest 5.1.2, ws 8.23.1, `@types/react` 19.3.3. `redlock` stays on 4.x (5.x is beta).
+
+### Fixed
+
+- `@pokertools/api`: standing up a second time at the same cash table no longer strands chips. The stand reserve-sync and cash-out journal keys only used the table and player, so a later session replayed the first session's cash-out as a no-op, unseated the player and left the stack in `TABLE_RESERVE` (or failed the stand with a chip conflict). The keys are now scoped to the committed table state version, and `ChipLedger.transfer` rejects a replayed key with a different amount instead of silently returning the old entry.
+- `@pokertools/api`: tournament settlement pays out the whole prize pool when fewer players entered than there are payout places. The structure is truncated to the number of finishers and renormalized (for example `[50, 30, 20]` with two entrants pays 62.5% / 37.5%); previously the unfilled places' share stayed in `TOURNAMENT_RESERVE`.
+- `@pokertools/types`: tournament payout percentages must be whole numbers. Values such as `[50.5, 49.5]` passed validation but made every settlement attempt fail.
+- `@pokertools/api`: an idempotency key whose earlier attempt failed (or whose PROCESSING record expired) can be retried. Previously it answered `409 IDEMPOTENCY_IN_PROGRESS` forever, so an SDK retry after a transient error could never complete a buy-in or add-chips request. Exactly one concurrent retry reclaims the key.
+- `@pokertools/api`: SIWE login accepts a port-qualified `domain` (EIP-4361 authority, e.g. `window.location.host`) when it matches the request authority; non-default-port deployments were rejected with `Invalid SIWE domain`.
+- `@pokertools/api`: tournament settle omits `winnerUserId` instead of returning `null`, matching the strict response schema.
+- `@pokertools/sdk`: `join()` rejects with the server's error code (for example `JOIN_NOT_AUTHORIZED`) instead of a 10 s `TIMEOUT`, concurrent joins of one table all resolve, and failed joins are not replayed on reconnect. `leave()` while disconnected no longer resubscribes on reconnect. A failed heartbeat closes a half-open socket so it reconnects. Exhausted reconnects emit `disconnect`, so `useConnection()` leaves `isReconnecting`.
+- `@pokertools/sdk`: network and malformed-JSON failures are `PokerSDKError` with code `REQUEST_FAILED` (original error in `cause`), as documented.
+- `@pokertools/sdk/react`: `useTable` joins when the socket connects after mount, ignores observations older than the one already applied, and only leaves a table when its last consumer unmounts. The `/react` entry now shares the root bundle's classes, so `instanceof PokerSDKError` works across entrypoints; the exports map adds `require` type conditions (`.d.cts`).
+- `@pokertools/custody`: reconciliation still freezes the asset on any custody/liability mismatch, but a surplus (for example an unclaimed transfer to the treasury) now opens `RECONCILIATION_MISMATCH` instead of being reported as `TREASURY_SHORTFALL`. Both incidents carry `direction` and `differenceAtomic` in their detail.
+- `@pokertools/e2e`: the Docker tournament scenario no longer fails when the server's auto-deal starts the hand between the client's hand-boundary observation and its DEAL submission.
+
 ## [2.1.2] - 2026-11-24
 
 ### Security
@@ -763,7 +789,8 @@ Given a version number MAJOR.MINOR.PATCH:
 - [NPM: @pokertools/evaluator](https://www.npmjs.com/package/@pokertools/evaluator)
 - [NPM: @pokertools/types](https://www.npmjs.com/package/@pokertools/types)
 
-[Unreleased]: https://github.com/aaurelions/pokertools/compare/v2.1.2...HEAD
+[Unreleased]: https://github.com/aaurelions/pokertools/compare/v2.1.3...HEAD
+[2.1.3]: https://github.com/aaurelions/pokertools/compare/v2.1.2...v2.1.3
 [2.1.2]: https://github.com/aaurelions/pokertools/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/aaurelions/pokertools/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/aaurelions/pokertools/compare/v2.0.4...v2.1.0
