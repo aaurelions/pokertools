@@ -226,6 +226,11 @@ export class ChipLedger {
         where: { idempotencyKey: `${key}:out` },
       });
       if (existing) {
+        if (existing.amount !== -amount) {
+          throw new ChipConflictError(
+            "idempotencyKey was already used with a different chip transfer amount"
+          );
+        }
         const credit = await client.chipLedgerEntry.findUnique({
           where: { idempotencyKey: `${key}:in` },
         });

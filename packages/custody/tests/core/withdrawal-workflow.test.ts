@@ -774,6 +774,21 @@ describe("WithdrawalWorkflow reconciliation", () => {
     expect(incidents).toHaveLength(1);
   });
 
+  it("freezes and raises RECONCILIATION_MISMATCH, not a shortfall, on a surplus", async () => {
+    const h = setup();
+    h.accounting.expected[ASSET_ID] = "100";
+    h.quorum.nativeBalanceAtomic = 130n;
+
+    const outcome = await h.workflow.reconcileAsset(ASSET_ID);
+
+    expect(outcome.mismatch).toBe(true);
+    expect((await h.assets.get(ASSET_ID))!.status).toBe("FROZEN");
+    expect(await h.incidents.listOpen({ kind: "TREASURY_SHORTFALL" })).toHaveLength(0);
+    const incidents = await h.incidents.listOpen({ kind: "RECONCILIATION_MISMATCH" });
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]!.detail).toMatchObject({ direction: "surplus", differenceAtomic: "30" });
+  });
+
   it("records matched evidence without freezing", async () => {
     const h = setup();
     h.accounting.expected[ASSET_ID] = "100";

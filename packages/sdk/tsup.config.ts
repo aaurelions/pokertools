@@ -1,34 +1,24 @@
 import { defineConfig } from "tsup";
 
-export default defineConfig([
-  // Main entry
-  {
-    entry: ["src/index.ts"],
-    format: ["cjs", "esm"],
-    dts: true,
-    // Do not clean here: both configs build in parallel and tsup's clean also
-    // deletes declaration files under dist/react while that entry is emitting
-    // them. The build script removes dist once before tsup starts.
-    clean: false,
-    sourcemap: true,
-    treeshake: true,
-    splitting: false,
-    minify: false,
-    external: ["react", "@pokertools/types"],
+// A single build with two entries so the /react bundle shares chunks with the
+// root bundle instead of inlining its own copies of PokerSocket, PokerClient
+// and PokerSDKError (which would break `instanceof` across entrypoints).
+export default defineConfig({
+  entry: {
+    index: "src/index.ts",
+    "react/index": "src/react/index.tsx",
   },
-  // React entry (optional)
-  {
-    entry: ["src/react/index.tsx"],
-    outDir: "dist/react",
-    format: ["cjs", "esm"],
-    dts: true,
-    sourcemap: true,
-    treeshake: true,
-    splitting: false,
-    minify: false,
-    external: ["react", "@pokertools/types"],
-    esbuildOptions(options) {
-      options.jsx = "automatic";
-    },
+  outDir: "dist",
+  format: ["cjs", "esm"],
+  dts: true,
+  // The build script removes dist once before tsup starts.
+  clean: false,
+  sourcemap: true,
+  treeshake: true,
+  splitting: true,
+  minify: false,
+  external: ["react", "@pokertools/types"],
+  esbuildOptions(options) {
+    options.jsx = "automatic";
   },
-]);
+});

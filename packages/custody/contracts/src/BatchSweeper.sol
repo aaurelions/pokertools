@@ -16,6 +16,7 @@ contract BatchSweeper is Ownable {
     using SafeERC20 for IERC20;
 
     error ArrayLengthMismatch();
+    error PermitFailed(address owner);
 
     event BatchSwept(address indexed token, uint256 count, uint256 totalAmount);
 
@@ -56,8 +57,12 @@ contract BatchSweeper is Ownable {
 
         // Optimization: unchecked increment for gas savings
         for (uint256 i = 0; i < length;) {
-            // 1. Permit (Gas is paid by Hot Wallet, signature from User Wallet)
-            IERC20Permit(token).permit(
+            // 1. Permit (Gas is paid by Hot Wallet, signature from User Wallet).
+            // Permit signatures are public once broadcast: anyone can submit
+            // one first, consuming its nonce, which would revert the whole
+            // batch. Tolerate a failed permit when the allowance it grants is
+            // already in place (OpenZeppelin's front-running guidance).
+            try IERC20Permit(token).permit(
                 owners[i],
                 address(this),
                 amounts[i],
@@ -65,7 +70,11 @@ contract BatchSweeper is Ownable {
                 v[i],
                 r[i],
                 s[i]
-            );
+            ) {} catch {
+                if (IERC20(token).allowance(owners[i], address(this)) < amounts[i]) {
+                    revert PermitFailed(owners[i]);
+                }
+            }
 
             // 2. Transfer to Caller (Hot Wallet)
             IERC20(token).safeTransferFrom(

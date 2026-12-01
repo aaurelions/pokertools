@@ -468,8 +468,9 @@ export function createCustodyAccounting(
     },
 
     async recordReconciliation(evidence) {
-      // On mismatch the custody workflow raises TREASURY_SHORTFALL and freezes
-      // the route; this call persists the durable signed evidence row.
+      // On mismatch the custody workflow raises TREASURY_SHORTFALL (or
+      // RECONCILIATION_MISMATCH for a surplus) and freezes the route; this call
+      // persists the durable signed evidence row.
       const reconciliation = await incidents.recordReconciliation({
         assetId: evidence.assetId,
         chainId: evidence.chainId,

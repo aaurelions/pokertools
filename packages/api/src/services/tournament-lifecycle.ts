@@ -153,7 +153,7 @@ export function setSettlementCommitFaultInjector(injector: (() => void) | null):
 
 interface SettlementResult {
   success: true;
-  winnerUserId: string | null;
+  winnerUserId?: string;
   prize: number;
   payouts: Array<{ userId: string; placement: number; amount: number }>;
 }
@@ -174,7 +174,7 @@ function buildSettlementResult(entries: readonly SettlementEntry[]): SettlementR
   const paidEntries = ordered.filter((entry) => entry.prize > 0n);
   return {
     success: true,
-    winnerUserId: winnerEntry?.userId ?? null,
+    ...(winnerEntry ? { winnerUserId: winnerEntry.userId } : {}),
     prize: toSafeChipNumber(winnerEntry?.prize ?? 0n),
     payouts: paidEntries.map((entry) => ({
       userId: entry.userId,
@@ -487,7 +487,14 @@ export async function settleTournament(
 
         const winner = activeEntries[0];
         const payoutPercentages = tournament.payoutPercentages as unknown as number[];
-        const payoutAmounts = computeTournamentPayouts(tournament.prizePool, payoutPercentages);
+        // Never pay more places than there are finishers: with fewer entrants
+        // than configured payout slots, the unfilled slots' share is
+        // redistributed over the paid places instead of staying in reserve.
+        const paidPlaces = Math.min(payoutPercentages.length, tournament.entries.length);
+        const payoutAmounts = computeTournamentPayouts(
+          tournament.prizePool,
+          payoutPercentages.slice(0, paidPlaces)
+        );
         const entriesByPlacement = new Map<number, (typeof tournament.entries)[number]>();
         const placementByEntryId = new Map<string, number>();
         entriesByPlacement.set(1, winner);

@@ -49,6 +49,13 @@ interface SocketConfig {
   debug?: boolean;
 }
 
+interface PendingJoin {
+  requestId: string;
+  resolve: (observation: SeatObservation) => void;
+  reject: (error: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
 /**
  * Default socket configuration
  */
@@ -104,6 +111,10 @@ export class PokerSocket {
     }
   >();
   private joinedTables = new Set<string>();
+  // In-flight JOIN requests per table. A server ERROR echoes the JOIN's
+  // requestId, while the success reply is an OBSERVATION keyed by table, so
+  // joins are tracked separately from request/reply entries.
+  private pendingJoins = new Map<string, PendingJoin[]>();
   private listeners = new Map<
     keyof PokerSocketEvents,
     Set<EventListener<keyof PokerSocketEvents>>
@@ -288,48 +299,62 @@ export class PokerSocket {
       requestId,
     };
 
-    this.joinedTables.add(tableId);
-    this.send(message);
-
-    // Wait for the first OBSERVATION for this table
-    return new Promise((resolve, reject) => {
-      const key = `observation:${tableId}`;
-      const timeout = setTimeout(() => {
-        // Only drop our own entry; a newer join for the same table may own the key.
-        if (this.pendingRequests.get(key)?.timeout === timeout) {
-          this.pendingRequests.delete(key);
-        }
-        reject(new PokerSDKError("Join timeout", "TIMEOUT"));
-      }, 10000);
-
-      this.pendingRequests.set(key, {
+    // Wait for the first OBSERVATION for this table (or an ERROR echoing requestId)
+    const result = new Promise<SeatObservation>((resolve, reject) => {
+      const entry: PendingJoin = {
+        requestId,
         resolve: (observation) => {
-          clearTimeout(timeout);
-          resolve(observation as SeatObservation);
+          clearTimeout(entry.timeout);
+          resolve(observation);
         },
-        reject,
-        timeout,
-      });
+        reject: (error) => {
+          clearTimeout(entry.timeout);
+          reject(error);
+        },
+        timeout: setTimeout(() => {
+          this.removePendingJoin(tableId, entry);
+          reject(new PokerSDKError("Join timeout", "TIMEOUT"));
+        }, 10000),
+      };
+      const entries = this.pendingJoins.get(tableId) ?? [];
+      entries.push(entry);
+      this.pendingJoins.set(tableId, entries);
     });
+
+    try {
+      this.send(message);
+    } catch (error) {
+      this.failJoinByRequestId(requestId, error as Error, false);
+      await result.catch(() => undefined);
+      throw error;
+    }
+    this.joinedTables.add(tableId);
+
+    return result;
   }
 
   /**
    * Leave a table
    */
   leave(tableId: string): void {
+    // Always drop local state so the table is not re-joined on reconnect.
+    this.joinedTables.delete(tableId);
+    this.observationCache.delete(tableId);
+
     if (this.connectionState !== "connected") {
       return;
     }
-
-    this.joinedTables.delete(tableId);
-    this.observationCache.delete(tableId);
 
     const message: LeaveTableMessage = {
       type: "LEAVE",
       tableId,
     };
 
-    this.send(message);
+    try {
+      this.send(message);
+    } catch (error) {
+      this.log("Failed to send leave:", error);
+    }
   }
 
   /**
@@ -507,11 +532,7 @@ export class PokerSocket {
             // A re-join (e.g. after reconnect) may legitimately be answered with
             // the projection we already hold. Resolve it with the newest known
             // observation rather than leaving the join to time out.
-            const pendingJoin = this.pendingRequests.get(`observation:${message.tableId}`);
-            if (pendingJoin) {
-              this.pendingRequests.delete(`observation:${message.tableId}`);
-              pendingJoin.resolve(cached);
-            }
+            this.resolvePendingJoins(message.tableId, cached);
             break;
           }
 
@@ -519,11 +540,7 @@ export class PokerSocket {
           this.observationCache.set(message.tableId, incoming);
 
           // Resolve a pending join with the first observation for the table
-          const pending = this.pendingRequests.get(`observation:${message.tableId}`);
-          if (pending) {
-            this.pendingRequests.delete(`observation:${message.tableId}`);
-            pending.resolve(incoming);
-          }
+          this.resolvePendingJoins(message.tableId, incoming);
 
           this.emit("observation", message.tableId, incoming);
           if (isFirst) {
@@ -568,6 +585,11 @@ export class PokerSocket {
         case "ERROR": {
           this.log("Server error:", message);
           if (message.requestId) {
+            this.failJoinByRequestId(
+              message.requestId,
+              new PokerSDKError(message.message, message.code),
+              true
+            );
             const pending = this.pendingRequests.get(message.requestId);
             if (pending) {
               clearTimeout(pending.timeout);
@@ -602,6 +624,10 @@ export class PokerSocket {
     // Attempt reconnection if enabled
     if (this.shouldReconnect && this.reconnectCount < this.reconnectAttempts) {
       void this.reconnect();
+    } else if (this.shouldReconnect && !wasConnected) {
+      // Terminal: retries are exhausted. Without this event consumers that
+      // saw "reconnect" would wait forever for a state change.
+      this.emit("disconnect", "Reconnect attempts exhausted");
     }
   }
 
@@ -655,9 +681,20 @@ export class PokerSocket {
     this.stopHeartbeat();
     this.heartbeatTimer = setInterval(() => {
       if (this.connectionState === "connected") {
+        const ws = this.ws;
         void this.ping().catch(() => {
-          // Ping failed, connection might be dead
+          // Ping failed: the connection is likely half-open. Close it so the
+          // normal close -> disconnect -> reconnect path runs.
           this.log("Heartbeat failed");
+          if (!ws || this.ws !== ws || this.connectionState !== "connected") return;
+          try {
+            ws.close(4000, "heartbeat timeout");
+          } catch (error) {
+            this.log("Failed to close socket after heartbeat failure:", error);
+          }
+          // A dead peer may never complete the close handshake; do not wait
+          // for onclose if it has not already run synchronously.
+          if (this.ws === ws) this.handleDisconnect("heartbeat timeout");
         });
       }
     }, this.heartbeatInterval);
@@ -683,6 +720,49 @@ export class PokerSocket {
       pending.reject(new PokerSDKError(reason, "CONNECTION_CLOSED"));
     }
     this.pendingRequests.clear();
+
+    const joins = Array.from(this.pendingJoins.values()).flat();
+    this.pendingJoins.clear();
+    for (const join of joins) {
+      join.reject(new PokerSDKError(reason, "CONNECTION_CLOSED"));
+    }
+  }
+
+  private removePendingJoin(tableId: string, entry: PendingJoin): void {
+    const entries = this.pendingJoins.get(tableId)?.filter((e) => e !== entry);
+    if (entries && entries.length > 0) {
+      this.pendingJoins.set(tableId, entries);
+    } else {
+      this.pendingJoins.delete(tableId);
+    }
+  }
+
+  /**
+   * Resolve every in-flight join for a table with an observation.
+   */
+  private resolvePendingJoins(tableId: string, observation: SeatObservation): void {
+    const entries = this.pendingJoins.get(tableId);
+    if (!entries) return;
+    this.pendingJoins.delete(tableId);
+    for (const entry of entries) entry.resolve(observation);
+  }
+
+  /**
+   * Reject the join that owns `requestId`. A failed join must not be replayed
+   * on reconnect, so the table leaves `joinedTables` when no other join for it
+   * is still in flight.
+   */
+  private failJoinByRequestId(requestId: string, error: Error, forgetTable: boolean): void {
+    for (const [tableId, entries] of this.pendingJoins) {
+      const entry = entries.find((e) => e.requestId === requestId);
+      if (!entry) continue;
+      this.removePendingJoin(tableId, entry);
+      if (forgetTable && !this.pendingJoins.has(tableId)) {
+        this.joinedTables.delete(tableId);
+      }
+      entry.reject(error);
+      return;
+    }
   }
 
   /**

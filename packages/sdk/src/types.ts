@@ -57,14 +57,19 @@ export type { UserBalances, UserProfile, HandHistoryEntry, PlayerNote } from "@p
  * SDK error class
  */
 export class PokerSDKError extends Error {
+  /** Underlying error (e.g. a network TypeError), when one was wrapped. */
+  declare cause?: unknown;
+
   constructor(
     message: string,
     public readonly code: string,
     public readonly statusCode?: number,
-    public readonly details?: unknown
+    public readonly details?: unknown,
+    options?: { cause?: unknown }
   ) {
     super(message);
     this.name = "PokerSDKError";
+    if (options && "cause" in options) this.cause = options.cause;
   }
 }
 

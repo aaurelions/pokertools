@@ -39,6 +39,15 @@ describe("tournament utilities", () => {
     expect(computeTournamentPayouts(3_000_000_000n, [100])).toEqual([3_000_000_000n]);
   });
 
+  it("renormalizes a payout structure truncated to the number of finishers", () => {
+    // [50, 30, 20] with only two finishers pays [50, 30] over a weight of 80.
+    expect(computeTournamentPayouts(2000, [50, 30])).toEqual([1250n, 750n]);
+    // 100 * 50/80 = 62, 100 * 30/80 = 37, remainder 1 to first place.
+    expect(computeTournamentPayouts(100, [50, 30])).toEqual([63n, 37n]);
+    expect(() => computeTournamentPayouts(100, [0, 0])).toThrow();
+    expect(() => computeTournamentPayouts(100, [50.5, 49.5])).toThrow();
+  });
+
   describe("blind structure validation", () => {
     it("accepts a valid strictly increasing blind structure", () => {
       expect(() =>

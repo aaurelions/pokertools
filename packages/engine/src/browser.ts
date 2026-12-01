@@ -9,36 +9,26 @@ import { PokerEngine } from "./engine/poker-engine";
 import type { TableConfig } from "@pokertools/types";
 
 /**
- * Browser-compatible RNG using Web Crypto API
- * Falls back to Math.random() only in environments without crypto
+ * Browser-compatible RNG using the Web Crypto API.
+ *
+ * Fail-closed, like `getSecureRandom()`: shuffling with `Math.random()` would
+ * make decks predictable, so an environment without Web Crypto must supply an
+ * explicit `randomProvider` instead of silently getting an insecure one.
  */
 export function getBrowserRNG(): () => number {
-  if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+  const webCrypto = (globalThis as { crypto?: Crypto }).crypto;
+  if (webCrypto?.getRandomValues) {
     return () => {
       const buffer = new Uint32Array(1);
-      window.crypto.getRandomValues(buffer);
+      webCrypto.getRandomValues(buffer);
       return buffer[0] / 0x100000000;
     };
   }
 
-  // Check for Node.js crypto (for SSR/testing)
-  if (typeof globalThis !== "undefined" && globalThis.crypto?.getRandomValues) {
-    return () => {
-      const buffer = new Uint32Array(1);
-      globalThis.crypto.getRandomValues(buffer);
-      return buffer[0] / 0x100000000;
-    };
-  }
-
-  // Fallback (warn in development)
-  if (process.env.NODE_ENV !== "production") {
-    console.warn(
-      "[PokerEngine Browser] Web Crypto API not available, using Math.random(). " +
-        "This is NOT cryptographically secure."
-    );
-  }
-
-  return Math.random;
+  throw new Error(
+    "[PokerEngine Browser] Web Crypto API (crypto.getRandomValues) is not available. " +
+      "Provide a randomProvider () => number in the table config."
+  );
 }
 
 /**

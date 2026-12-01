@@ -172,11 +172,14 @@ function ConnectionStatus() {
   const { isConnected, latency } = useConnection();
   return (
     <div>
-      {isConnected ? <span>🟢 Connected ({latency}ms)</span> : <span>🔴 Disconnected</span>}
+      {isConnected ? <span>🟢 Connected ({latency ?? "-"}ms)</span> : <span>🔴 Disconnected</span>}
     </div>
   );
 }
 ```
+
+`latency` is `null` until you call the `ping()` returned by `useConnection()`; it is
+not measured automatically.
 
 > **🔒 WebSocket Security:** The SDK sends the JWT as a WebSocket subprotocol
 > (`Sec-WebSocket-Protocol: pokertools, jwt.<token>`) instead of appending
@@ -355,10 +358,9 @@ socket.on("observation", (tableId, next) => {
 socket.on("snapshot", (tableId, state) => console.log("snapshot", state.version));
 socket.on("stateUpdate", (tableId, state) => console.log("update", state.version));
 
-// Informational real-time action notification (not required for state sync)
-socket.on("action", (tableId, playerId, actionType, amount) => {
-  console.log(`${playerId} did ${actionType}${amount ? " " + amount : ""}`);
-});
+// Note: the current server does not emit per-action notifications. The
+// legacy "action" event is still accepted by the client for compatibility but
+// will not fire; derive activity from `observation` / `stateUpdate` instead.
 
 // Inspect the cached projection without fetching again
 const cached = socket.getCachedObservation("table-1");
@@ -508,6 +510,7 @@ Returns:
 #### `useConnection()`
 
 Returns `{ state, isConnected, isConnecting, isReconnecting, latency, connect, disconnect, ping }`.
+`latency` is `null` until `ping()` has been called.
 
 ### PokerClient (REST API)
 
@@ -681,16 +684,16 @@ Methods:
 
 Events:
 
-| Event         | Signature                                                                          | Description                        |
-| ------------- | ---------------------------------------------------------------------------------- | ---------------------------------- |
-| `connect`     | `() => void`                                                                       | WebSocket connected.               |
-| `disconnect`  | `(reason?: string) => void`                                                        | WebSocket disconnected.            |
-| `reconnect`   | `(attempt: number) => void`                                                        | Reconnection started.              |
-| `error`       | `(error: Error) => void`                                                           | Socket-level or server error.      |
-| `observation` | `(tableId: string, observation: SeatObservation) => void`                          | Full canonical observation.        |
-| `snapshot`    | `(tableId: string, state: PublicWireState) => void`                                | First observation after join.      |
-| `stateUpdate` | `(tableId: string, state: PublicWireState) => void`                                | Canonical state after a change.    |
-| `action`      | `(tableId: string, playerId: string, actionType: string, amount?: number) => void` | Informational action notification. |
+| Event         | Signature                                                                          | Description                                              |
+| ------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `connect`     | `() => void`                                                                       | WebSocket connected.                                     |
+| `disconnect`  | `(reason?: string) => void`                                                        | WebSocket disconnected, or reconnect attempts exhausted. |
+| `reconnect`   | `(attempt: number) => void`                                                        | Reconnection started.                                    |
+| `error`       | `(error: Error) => void`                                                           | Socket-level or server error.                            |
+| `observation` | `(tableId: string, observation: SeatObservation) => void`                          | Full canonical observation.                              |
+| `snapshot`    | `(tableId: string, state: PublicWireState) => void`                                | First observation after join.                            |
+| `stateUpdate` | `(tableId: string, state: PublicWireState) => void`                                | Canonical state after a change.                          |
+| `action`      | `(tableId: string, playerId: string, actionType: string, amount?: number) => void` | Legacy; the server does not emit it.                     |
 
 ### Auth Helpers (SIWE + withdrawal)
 

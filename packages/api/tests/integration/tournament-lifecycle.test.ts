@@ -401,6 +401,97 @@ describe("Tournament - Full Lifecycle Integration Test", () => {
     ]);
   });
 
+  it("pays the whole pool when there are fewer entrants than payout places", async () => {
+    const [player1, player2] = ctx.users;
+
+    const fractional = await ctx.app.inject({
+      method: "POST",
+      url: "/tournaments",
+      headers: { authorization: `Bearer ${player1.token}` },
+      payload: {
+        name: "Fractional Payout Tournament",
+        buyIn: 1000,
+        fee: 0,
+        startingStack: 5000,
+        smallBlind: 25,
+        bigBlind: 50,
+        maxPlayers: 3,
+        payoutPercentages: [50.5, 49.5],
+      },
+    });
+    expect(fractional.statusCode).toBe(400);
+
+    const createResponse = await ctx.app.inject({
+      method: "POST",
+      url: "/tournaments",
+      headers: { authorization: `Bearer ${player1.token}` },
+      payload: {
+        name: "Short Field Payout Tournament",
+        buyIn: 1000,
+        fee: 0,
+        startingStack: 5000,
+        smallBlind: 25,
+        bigBlind: 50,
+        maxPlayers: 3,
+        payoutPercentages: [50, 30, 20],
+      },
+    });
+    expect(createResponse.statusCode).toBe(200);
+    const { tournamentId, tableId } = JSON.parse(createResponse.body);
+
+    for (const [index, player] of [player1, player2].entries()) {
+      const registerResponse = await ctx.app.inject({
+        method: "POST",
+        url: `/tournaments/${tournamentId}/register`,
+        headers: { authorization: `Bearer ${player.token}` },
+        payload: { seat: index, idempotencyKey: crypto.randomUUID() },
+      });
+      expect(registerResponse.statusCode).toBe(200);
+    }
+
+    const startResponse = await ctx.app.inject({
+      method: "POST",
+      url: `/tournaments/${tournamentId}/start`,
+      headers: { authorization: `Bearer ${player1.token}` },
+    });
+    expect(startResponse.statusCode).toBe(200);
+    expect(await ctx.app.financialManager.getTournamentPool(tournamentId)).toBe(2000n);
+
+    const rawSnap = await ctx.app.redis.get(`table:${tableId}`);
+    expect(rawSnap).toBeTruthy();
+    const snapshot = JSON.parse(rawSnap!);
+    snapshot.players = snapshot.players.map((player: any) => {
+      if (!player) return player;
+      if (player.id === player1.id) return { ...player, stack: 10000 };
+      return { ...player, stack: 0, status: "BUSTED" };
+    });
+    snapshot.winners = completedHandWinners(snapshot.players);
+    snapshot.actionTo = null;
+    snapshot._version = (snapshot._version || 0) + 1;
+    await ctx.app.redis.set(`table:${tableId}`, JSON.stringify(snapshot), "EX", 86400);
+    await ctx.app.prisma.table.update({
+      where: { id: tableId },
+      data: { state: JSON.stringify(snapshot) },
+    });
+    await ctx.app.prisma.tournamentEntry.update({
+      where: { tournamentId_userId: { tournamentId, userId: player2.id } },
+      data: { status: "ELIMINATED", placement: 2 },
+    });
+
+    const settleResponse = await ctx.app.inject({
+      method: "POST",
+      url: `/tournaments/${tournamentId}/settle`,
+      headers: { authorization: `Bearer ${player1.token}` },
+    });
+    expect(settleResponse.statusCode, settleResponse.body).toBe(200);
+    // [50, 30] renormalized over 80: 1250 + 750 = the whole 2000 pool.
+    expect(JSON.parse(settleResponse.body).payouts).toEqual([
+      { userId: player1.id, placement: 1, amount: 1250 },
+      { userId: player2.id, placement: 2, amount: 750 },
+    ]);
+    expect(await ctx.app.financialManager.getTournamentPool(tournamentId)).toBe(0n);
+  });
+
   it("should handle antes in tournament play", async () => {
     const [player1, player2] = ctx.users;
 

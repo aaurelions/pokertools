@@ -43,7 +43,9 @@ Invariants enforced by `src/core/withdrawal-workflow.ts`:
 7. **Reorgs** — a reorg raises `WITHDRAWAL_REORG` and freezes the route; an
    after-completion reorg restores the obligation exactly once (`reorgJournalId`).
 8. **Reconciliation** — quorum ERC-20 custody is compared with accounting-expected
-   net liabilities; a mismatch freezes the route and raises `TREASURY_SHORTFALL`.
+   net liabilities; any mismatch freezes the route. A shortfall raises
+   `TREASURY_SHORTFALL`; an unexplained surplus (for example an unclaimed transfer
+   to the treasury) raises `RECONCILIATION_MISMATCH` with `direction: "surplus"`.
 
 ## Signing isolation
 

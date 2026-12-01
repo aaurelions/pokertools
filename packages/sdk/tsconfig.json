@@ -7,7 +7,13 @@
     "jsx": "react-jsx",
     "noEmit": true
   },
-  "include": ["src/**/*", "tests/react.test.tsx", "tsup.config.ts", "vitest.config.ts"],
+  "include": [
+    "src/**/*",
+    "tests/react.test.tsx",
+    "tests/react-regressions.test.tsx",
+    "tsup.config.ts",
+    "vitest.config.ts"
+  ],
   "exclude": ["node_modules", "dist"],
   "references": [{ "path": "../types" }]
 }

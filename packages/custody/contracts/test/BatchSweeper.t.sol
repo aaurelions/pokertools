@@ -140,6 +140,66 @@ contract BatchSweeperTest is Test {
         assertEq(usdc.balanceOf(hotWallet), 100e6);
     }
 
+    function _singleSweep(uint256 key, address owner, uint256 amount)
+        internal
+        view
+        returns (
+            address[] memory owners,
+            uint256[] memory amounts,
+            uint256[] memory deadlines,
+            uint8[] memory v,
+            bytes32[] memory r,
+            bytes32[] memory s
+        )
+    {
+        owners = new address[](1);
+        amounts = new uint256[](1);
+        deadlines = new uint256[](1);
+        v = new uint8[](1);
+        r = new bytes32[](1);
+        s = new bytes32[](1);
+        owners[0] = owner;
+        amounts[0] = amount;
+        deadlines[0] = block.timestamp + 1 hours;
+        (v[0], r[0], s[0]) = _getPermitSignature(key, address(sweeper), amount, 0, deadlines[0]);
+    }
+
+    function testFrontRunPermitDoesNotBlockSweep() public {
+        (
+            address[] memory owners,
+            uint256[] memory amounts,
+            uint256[] memory deadlines,
+            uint8[] memory v,
+            bytes32[] memory r,
+            bytes32[] memory s
+        ) = _singleSweep(user1Key, user1, 100e6);
+
+        // A third party submits the public permit first, consuming its nonce.
+        vm.prank(address(0xBAD));
+        usdc.permit(owners[0], address(sweeper), amounts[0], deadlines[0], v[0], r[0], s[0]);
+
+        vm.prank(hotWallet);
+        sweeper.batchSweep(address(usdc), owners, amounts, deadlines, v, r, s);
+        assertEq(usdc.balanceOf(hotWallet), 100e6);
+        assertEq(usdc.balanceOf(user1), 0);
+    }
+
+    function testInvalidPermitWithoutAllowanceReverts() public {
+        (
+            address[] memory owners,
+            uint256[] memory amounts,
+            uint256[] memory deadlines,
+            uint8[] memory v,
+            bytes32[] memory r,
+            bytes32[] memory s
+        ) = _singleSweep(user2Key, user1, 100e6); // signed by the wrong key
+
+        vm.prank(hotWallet);
+        vm.expectRevert(abi.encodeWithSelector(BatchSweeper.PermitFailed.selector, user1));
+        sweeper.batchSweep(address(usdc), owners, amounts, deadlines, v, r, s);
+        assertEq(usdc.balanceOf(user1), 100e6);
+    }
+
     function testBatchSweepArrayLengthMismatch() public {
         address[] memory owners = new address[](2);
         uint256[] memory amounts = new uint256[](3); // Mismatch

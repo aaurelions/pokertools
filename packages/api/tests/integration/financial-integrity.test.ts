@@ -481,4 +481,40 @@ describe("Financial Integrity - Ledger and Balance Tests", () => {
 
     await cleanupTestTable(ctx.app, tableId);
   });
+
+  it("returns every chip when the same player sits and stands repeatedly at one table", async () => {
+    const [, , player3] = ctx.users;
+    const tableId = await createTable(ctx.app, player3.token, {
+      name: "Repeat Stand Test",
+      mode: "CASH",
+      smallBlind: 5,
+      bigBlind: 10,
+    });
+
+    const start = await getUserBalances(ctx.app, player3.id);
+
+    // Same amount twice, then a different amount: every session's cash-out must
+    // post its own journal entries rather than replaying the first session's.
+    for (const amount of [1000, 1000, 1500]) {
+      await buyIn(ctx.app, player3.token, tableId, amount, 0);
+      const seated = await getUserBalances(ctx.app, player3.id);
+      expect(seated.main).toBe(start.main - amount);
+      expect(seated.inPlay).toBe(start.inPlay + amount);
+
+      await standFromTable(ctx.app, player3.token, tableId);
+      const stood = await getUserBalances(ctx.app, player3.id);
+      expect(stood).toEqual(start);
+    }
+
+    const cashOuts = await ctx.app.prisma.chipLedgerEntry.findMany({
+      where: {
+        type: "CASH_OUT",
+        referenceId: tableId,
+        account: { principalId: player3.id, kind: "AVAILABLE" },
+      },
+    });
+    expect(cashOuts.map((entry) => entry.amount).sort()).toEqual([1000n, 1000n, 1500n]);
+
+    await cleanupTestTable(ctx.app, tableId);
+  });
 });

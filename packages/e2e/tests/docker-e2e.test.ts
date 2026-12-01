@@ -241,6 +241,16 @@ async function canonicalAction(
   let lastError: unknown;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const observation = await client.getObservation(tableId);
+    // The server's auto-deal worker may start the hand between the caller's
+    // hand-boundary observation and this one. A requested DEAL is then already
+    // satisfied by the server; submitting nothing is the correct client move.
+    if (
+      requested.type.toUpperCase() === "DEAL" &&
+      observation.state.actionTo != null &&
+      !observation.legalActions.some((action) => action.family === "DEAL")
+    ) {
+      return observation.state;
+    }
     try {
       const result = await client.action(tableId, toCanonicalActionRequest(observation, requested));
       return result.observation.state;

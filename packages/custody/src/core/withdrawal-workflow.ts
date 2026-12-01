@@ -39,7 +39,8 @@
  *    CRITICAL incident and refuses to sign (fail closed).
  * 9. Reconciliation compares quorum ERC-20 custody against accounting-expected
  *    signed net liabilities; a mismatch freezes and raises
- *    `TREASURY_SHORTFALL`.
+ *    `TREASURY_SHORTFALL` (custody below liabilities) or
+ *    `RECONCILIATION_MISMATCH` (unexplained surplus).
  */
 import type { AssetStatus, EvmAddress, TxHash } from "@pokertools/types";
 import {
@@ -1326,14 +1327,29 @@ export class WithdrawalWorkflow {
       return { assetId, mismatch: false, custodyAtomic, expectedAtomic, incident: null };
     }
 
+    // Any mismatch fails closed. A shortfall (custody below liabilities) is a
+    // TREASURY_SHORTFALL; a surplus (e.g. an unclaimed transfer to the
+    // treasury) cannot lose user funds, so it is a RECONCILIATION_MISMATCH
+    // that operators can tell apart, but it still freezes until reviewed.
+    const shortfall = BigInt(custodyAtomic) < BigInt(expectedAtomic);
     const incident = await this.incidents.open({
-      kind: "TREASURY_SHORTFALL",
+      kind: shortfall ? "TREASURY_SHORTFALL" : "RECONCILIATION_MISMATCH",
       severity: "CRITICAL",
       assetId,
       chainId: asset.chainId,
-      detail: { custodyAtomic, expectedAtomic, treasuryAddress: asset.treasuryAddress },
+      detail: {
+        custodyAtomic,
+        expectedAtomic,
+        direction: shortfall ? "shortfall" : "surplus",
+        differenceAtomic: (BigInt(custodyAtomic) - BigInt(expectedAtomic)).toString(),
+        treasuryAddress: asset.treasuryAddress,
+      },
     });
-    await this.assets.setStatus(assetId, "FROZEN", "treasury shortfall");
+    await this.assets.setStatus(
+      assetId,
+      "FROZEN",
+      shortfall ? "treasury shortfall" : "treasury surplus"
+    );
     return { assetId, mismatch: true, custodyAtomic, expectedAtomic, incident };
   }
 

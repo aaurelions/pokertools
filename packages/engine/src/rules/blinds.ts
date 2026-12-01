@@ -18,7 +18,8 @@ export interface BlindPositions {
  * - BB = other player
  *
  * Normal (Dead Button Rule):
- * - SB = Button + 1 (Can be empty -> Dead Small Blind)
+ * - SB = Button + 1 (Can be empty -> Dead Small Blind: no small blind is
+ *   posted that hand, so the pot starts with only the big blind)
  * - BB = Next Occupied Seat after SB
  *
  * For cash games: Skips sitting-out players (unless they are in tournament mode)

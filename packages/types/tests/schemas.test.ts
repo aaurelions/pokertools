@@ -441,6 +441,23 @@ describe("Table Configuration Schemas", () => {
         }).success
       ).toBe(false);
     });
+
+    test("requires whole-number payout percentages that settlement can split exactly", () => {
+      const base = {
+        name: "Tournament",
+        buyIn: 100,
+        startingStack: 1000,
+        smallBlind: 5,
+        bigBlind: 10,
+      };
+      expect(
+        CreateTournamentSchema.safeParse({ ...base, payoutPercentages: [50, 30, 20] }).success
+      ).toBe(true);
+      // Sums to exactly 100 in floating point, but settlement only splits integers.
+      expect(
+        CreateTournamentSchema.safeParse({ ...base, payoutPercentages: [50.5, 49.5] }).success
+      ).toBe(false);
+    });
   });
 });
 

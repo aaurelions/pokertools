@@ -213,6 +213,18 @@ export class PokerHttpTransport {
           });
         }
 
+        // Normalize network failures (fetch TypeError) and malformed JSON
+        // (SyntaxError) so every error leaving the SDK is a PokerSDKError.
+        if (!(error instanceof PokerSDKError)) {
+          lastError = new PokerSDKError(
+            error instanceof Error ? error.message : "Request failed",
+            "REQUEST_FAILED",
+            undefined,
+            undefined,
+            { cause: error }
+          );
+        }
+
         // Retry with backoff
         if (attempt < retryCount) {
           const delay = this.retry.delay * Math.pow(this.retry.backoff, attempt);

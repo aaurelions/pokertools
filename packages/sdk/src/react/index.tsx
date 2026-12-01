@@ -185,6 +185,30 @@ export function usePokerSocket(): PokerSocket | null {
 // Table Hook
 // ============================================================================
 
+// Number of mounted useTable consumers per (socket, tableId). The socket
+// subscription is shared, so only the last consumer may leave the table.
+const tableConsumers = new WeakMap<PokerSocket, Map<string, number>>();
+
+function acquireTable(socket: PokerSocket, tableId: string): void {
+  let counts = tableConsumers.get(socket);
+  if (!counts) {
+    counts = new Map();
+    tableConsumers.set(socket, counts);
+  }
+  counts.set(tableId, (counts.get(tableId) ?? 0) + 1);
+}
+
+function releaseTable(socket: PokerSocket, tableId: string): boolean {
+  const counts = tableConsumers.get(socket);
+  const next = (counts?.get(tableId) ?? 0) - 1;
+  if (next > 0) {
+    counts?.set(tableId, next);
+    return false;
+  }
+  counts?.delete(tableId);
+  return true;
+}
+
 interface UseTableOptions {
   /** Polling interval for state updates (ms, default: disabled) */
   pollInterval?: number;
@@ -243,21 +267,34 @@ export function useTable(tableId: string, options: UseTableOptions = {}): UseTab
   const [error, setError] = useState<Error | null>(null);
   const versionRef = useRef<number>(0);
 
+  // Apply an observation unless a newer version was already applied, so a slow
+  // REST/poll response cannot overwrite fresher WebSocket state.
+  const applyObservation = useCallback((next: SeatObservation): boolean => {
+    if (next.version < versionRef.current) return false;
+    versionRef.current = next.version;
+    setObservation(next);
+    setState(next.state);
+    return true;
+  }, []);
+
+  // A different table has an unrelated version sequence.
+  useEffect(() => {
+    versionRef.current = 0;
+  }, [tableId]);
+
   // Fetch the latest canonical observation
   const refresh = useCallback(async () => {
     try {
       setIsLoading(true);
       const next = await client.getObservation(tableId);
-      setObservation(next);
-      setState(next.state);
-      versionRef.current = next.version;
+      applyObservation(next);
       setError(null);
     } catch (err) {
       setError(err as Error);
     } finally {
       setIsLoading(false);
     }
-  }, [client, tableId]);
+  }, [client, tableId, applyObservation]);
 
   // Initial load
   useEffect(() => {
@@ -270,25 +307,33 @@ export function useTable(tableId: string, options: UseTableOptions = {}): UseTab
 
     const handleObservation = (id: string, next: SeatObservation) => {
       if (id === tableId) {
-        setObservation(next);
-        setState(next.state);
-        versionRef.current = next.version;
+        applyObservation(next);
         setIsLoading(false);
       }
     };
 
-    socket.on("observation", handleObservation);
-
-    // Join table if connected
-    if (socket.isConnected()) {
+    const join = () => {
       void socket.join(tableId).catch(console.error);
+    };
+
+    socket.on("observation", handleObservation);
+    // The socket may still be connecting when the hook mounts; join as soon as
+    // it connects (and again after any reconnect).
+    socket.on("connect", join);
+    acquireTable(socket, tableId);
+
+    if (socket.isConnected()) {
+      join();
     }
 
     return () => {
       socket.off("observation", handleObservation);
-      socket.leave(tableId);
+      socket.off("connect", join);
+      if (releaseTable(socket, tableId)) {
+        socket.leave(tableId);
+      }
     };
-  }, [socket, tableId, autoJoin]);
+  }, [socket, tableId, autoJoin, applyObservation]);
 
   // Polling (if configured)
   useEffect(() => {
@@ -298,24 +343,20 @@ export function useTable(tableId: string, options: UseTableOptions = {}): UseTab
       void client
         .getObservation(tableId)
         .then((next) => {
-          setObservation(next);
-          setState(next.state);
-          versionRef.current = next.version;
+          applyObservation(next);
         })
         .catch(() => undefined);
     }, pollInterval);
 
     return () => clearInterval(interval);
-  }, [client, tableId, pollInterval]);
+  }, [client, tableId, pollInterval, applyObservation]);
 
   // Fetch the authoritative decision boundary for the acting seat
   const observe = useCallback(async () => {
     const next = await client.getObservation(tableId);
-    setObservation(next);
-    setState(next.state);
-    versionRef.current = next.version;
+    applyObservation(next);
     return next;
-  }, [client, tableId]);
+  }, [client, tableId, applyObservation]);
 
   // Action helper: fetch a fresh observation and submit the matching
   // server-issued legal action. Never derives legality locally.

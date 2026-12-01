@@ -104,12 +104,21 @@ export function computeTournamentPayouts(
     throw new Error("Prize pool must be a non-negative integer");
   }
 
-  const payouts = payoutPercentages.map((percentage) => {
+  for (const percentage of payoutPercentages) {
     if (!Number.isInteger(percentage) || percentage < 0) {
       throw new Error("Payout percentages must be non-negative integers");
     }
-    return (pool * BigInt(percentage)) / 100n;
-  });
+  }
+  // Split proportionally to the supplied weights. A full structure totals 100,
+  // so this is the plain percentage split; a structure truncated to the number
+  // of actual finishers is renormalized so the whole pool is still paid out.
+  const totalWeight = payoutPercentages.reduce((sum, percentage) => sum + BigInt(percentage), 0n);
+  if (payoutPercentages.length > 0 && totalWeight === 0n) {
+    throw new Error("Payout percentages must not all be zero");
+  }
+  const payouts = payoutPercentages.map((percentage) =>
+    totalWeight === 0n ? 0n : (pool * BigInt(percentage)) / totalWeight
+  );
   const distributed = payouts.reduce((sum, payout) => sum + payout, 0n);
   const remainder = pool - distributed;
   // Poker tournaments commonly award indivisible-chip rounding remainders to

@@ -533,6 +533,9 @@ const engine = createBrowserEngine({
 });
 ```
 
+Without Web Crypto (`crypto.getRandomValues`), `createBrowserEngine` throws instead
+of falling back to `Math.random()`; pass an explicit `randomProvider` in that case.
+
 ---
 
 ## ❌ Error Handling

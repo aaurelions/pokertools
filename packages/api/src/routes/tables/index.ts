@@ -881,16 +881,22 @@ export const tableRoutes: FastifyPluginAsync = async (fastify) => {
               // out: a later worker settlement of the same hand is an idempotent
               // no-op and can never double-pay.
               await fastify.financialManager.flushPendingTableSettlements(tx, id, houseUserId);
+              // Scope the journal keys to this seat session. The table state
+              // version is unique per committed mutation and this STAND commits
+              // against it (CAS), so a later sit/stand cycle by the same player
+              // at the same table can never replay an earlier session's cash-out
+              // and strand the reserve.
+              const standScope = `${id}:${actorId}:v${snapshot._version ?? 0}`;
               await fastify.financialManager.applyTableReserveSync(
                 tx,
                 actorId,
                 id,
                 BigInt(player.stack),
-                { referenceId: id, idempotencyKey: `stand-sync:${id}:${actorId}` }
+                { referenceId: id, idempotencyKey: `stand-sync:${standScope}` }
               );
               await fastify.financialManager.applyResidualReserveRelease(tx, actorId, id, {
                 referenceId: id,
-                idempotencyKey: `stand-cashout:${id}:${actorId}`,
+                idempotencyKey: `stand-cashout:${standScope}`,
               });
             }
 

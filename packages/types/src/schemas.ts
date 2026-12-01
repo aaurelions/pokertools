@@ -318,7 +318,12 @@ export const CreateTableSchema = z
   );
 
 export const TournamentPayoutSchema = z
-  .array(z.number().positive("Payout percentage must be positive"))
+  .array(
+    z
+      .number()
+      .int("Payout percentage must be a whole number")
+      .positive("Payout percentage must be positive")
+  )
   .min(1, "At least one payout percentage is required")
   .refine((percentages) => percentages.reduce((sum, percentage) => sum + percentage, 0) === 100, {
     message: "Tournament payout percentages must total 100",

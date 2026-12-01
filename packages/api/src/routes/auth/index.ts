@@ -143,7 +143,12 @@ export const authRoutes: FastifyPluginAsync<{ strictRateLimits?: boolean }> = as
         return reply.code(400).send({ error: "Invalid SIWE message" });
       }
       const expectedDomain = normalizeHost(request.hostname);
-      if (siweMessage.domain?.toLowerCase() !== expectedDomain) {
+      // EIP-4361 `domain` is an RFC 3986 authority and may carry a port (wallets
+      // and `window.location.host` include it). A port-qualified domain must
+      // match the full request authority; a bare domain matches the hostname.
+      const messageDomain = siweMessage.domain?.toLowerCase();
+      const requestAuthority = (request.host ?? "").toLowerCase();
+      if (messageDomain !== expectedDomain && messageDomain !== requestAuthority) {
         return reply.code(401).send({ error: "Invalid SIWE domain" });
       }
       try {

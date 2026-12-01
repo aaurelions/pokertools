@@ -159,6 +159,39 @@ describe("Auth - Full SIWE Flow Integration Test", () => {
     expect(me.address.toLowerCase()).toBe(address.toLowerCase());
   });
 
+  it("accepts a port-qualified SIWE domain only when it matches the request authority", async () => {
+    async function loginWith(domain: string, host: string) {
+      const account = privateKeyToAccount(generatePrivateKey());
+      const nonceRes = await app.inject({ method: "POST", url: "/auth/nonce" });
+      const { nonce } = JSON.parse(nonceRes.body) as { nonce: string };
+      const message = createSiweMessage({
+        address: account.address,
+        chainId: 1,
+        domain,
+        nonce,
+        uri: `http://${domain}`,
+        version: "1",
+      });
+      const signature = await account.signMessage({ message });
+      return app.inject({
+        method: "POST",
+        url: "/auth/login",
+        headers: { host },
+        payload: { message, signature },
+      });
+    }
+
+    const ok = await loginWith("localhost:5173", "localhost:5173");
+    expect(ok.statusCode, ok.body).toBe(200);
+
+    const wrongPort = await loginWith("localhost:5173", "localhost:3000");
+    expect(wrongPort.statusCode).toBe(401);
+    expect(JSON.parse(wrongPort.body).error).toBe("Invalid SIWE domain");
+
+    const wrongHost = await loginWith("evil.example:5173", "localhost:5173");
+    expect(wrongHost.statusCode).toBe(401);
+  });
+
   it("should fail with manipulated message", async () => {
     const privateKey = generatePrivateKey();
     const account = privateKeyToAccount(privateKey);
